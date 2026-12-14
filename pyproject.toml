@@ -27,6 +27,7 @@ csvtool = "csvtool.__main__:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
+include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -37,5 +38,3 @@ csvtool = ["data/*.csv"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.setuptools]
-include-package-data = true
