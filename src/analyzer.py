@@ -8,12 +8,26 @@ from inspector import inspect_dataset
 from loader import load_csv, write_csv
 
 
+def load_rules(path):
+    """Read a per-column rules JSON file. Returns the rules dict."""
+    if not path:
+        return None
+    import json as _json
+    with open(path, encoding="utf-8") as handle:
+        return _json.load(handle)
+
+
 def analyse(file_path, drop_duplicates=True, coerce=True, impute=True,
-            strategy="median", clean=True):
+            strategy="median", rules=None, clean=True):
     """Load a CSV and return (profile, cleaned_records, columns).
 
     With clean=False the raw loaded data is profiled untouched.
+    `rules` is a per-column dict (see cleaner._resolve_rules) or a path to a
+    JSON file containing one.
     """
+    if isinstance(rules, (str, Path)):
+        rules = load_rules(rules)
+
     loaded = load_csv(file_path)
     columns = loaded["columns"]
     records = loaded["records"]
@@ -28,6 +42,7 @@ def analyse(file_path, drop_duplicates=True, coerce=True, impute=True,
         coerce=coerce,
         impute=impute,
         strategy=strategy,
+        rules=rules,
     )
     profile = inspect_dataset({"columns": columns, "records": cleaned},
                             clean_report=clean_report)

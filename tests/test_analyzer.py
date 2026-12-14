@@ -287,3 +287,89 @@ def test_no_clean_keeps_missing_values():
     profile, _, _ = analyse(SAMPLE, clean=False)
     assert profile["missing_values"]["Age"] == 1
     assert "cleaning" not in profile
+
+
+def test_rules_column_specific_strategy():
+    data = {"columns": ["Age", "Price"],
+            "records": [{"Age": "30", "Price": "100"},
+                        {"Age": "", "Price": "300"},
+                        {"Age": "40", "Price": ""}]}
+    rules = {"Age": {"strategy": "mean"}, "Price": {"strategy": "median"}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    # Age mean of 30,40 = 35; Price median of 100,300 = 200
+    assert cleaned[1]["Age"] == 35
+    assert cleaned[2]["Price"] == 200
+    assert report["imputed"]["Age"]["strategy"] == "mean"
+    assert report["imputed"]["Price"]["strategy"] == "median"
+
+
+def test_rules_can_skip_imputation_per_column():
+    data = {"columns": ["a", "b"],
+            "records": [{"a": "1", "b": "x"}, {"a": "", "b": ""}]}
+    rules = {"a": {"impute": True}, "b": {"impute": False}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    assert cleaned[1]["a"] == 1
+    assert cleaned[1]["b"] is None
+    assert "b" not in report["imputed"]
+
+
+def test_rules_can_skip_coercion_per_column():
+    data = {"columns": ["n", "t"],
+            "records": [{"n": "1", "t": "2"}, {"n": "", "t": ""}]}
+    rules = {"n": {"coerce": True}, "t": {"coerce": False}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    assert cleaned[0]["n"] == 1
+    assert cleaned[0]["t"] == "2"          # stays text
+    assert "t" in report["coercion_skipped"]
+
+
+def test_rules_default_fallback():
+    data = {"columns": ["a", "b"],
+            "records": [{"a": "1", "b": ""}, {"a": "", "b": "2"}]}
+    rules = {"default": {"impute": True, "strategy": "mean"},
+             "a": {"strategy": "mode"}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    # "a" uses mode ("1"), "b" falls back to default mean (2)
+    assert cleaned[1]["a"] == "1"
+    assert cleaned[0]["b"] == 2
+
+
+def test_rules_shorthand_string():
+    # two values so the mean is meaningful: (1 + 2) / 2
+    data = {"columns": ["v"], "records": [{"v": "1"}, {"v": ""}, {"v": "2"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"v": "mean"})
+    assert cleaned[1]["v"] == 1.5
+    assert report["imputed"]["v"]["strategy"] == "mean"
+
+
+def test_rules_unknown_column_ignored():
+    data = {"columns": ["v"], "records": [{"v": "1"}, {"v": ""}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"nope": {"strategy": "mean"}})
+    assert cleaned[1]["v"] == 1            # global default median of [1]
+    assert "nope" not in report["imputed"]
+
+
+def test_rules_in_report():
+    data = {"columns": ["v"], "records": [{"v": "1"}, {"v": ""}]}
+    _, report = clean_all(data["records"], data["columns"],
+                        rules={"v": {"strategy": "mean"}})
+    assert report["rules"]["v"]["strategy"] == "mean"
+    assert report["rules"]["v"]["impute"] is True
+    assert report["rules"]["v"]["coerce"] is True
+
+
+def test_rules_file_via_analyse(tmp_path):
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"Age": {"strategy": "mean"}}')
+    profile, _, _ = analyse(SAMPLE, rules=str(rules))
+    assert profile["cleaning"]["imputed"]["Age"]["strategy"] == "mean"
+    # untouched column uses the global median
+    assert profile["cleaning"]["imputed"]["Price"]["strategy"] == "median"
+
+
+def test_rules_missing_file_raises(tmp_path):
+    from analyzer import analyse
+    with pytest.raises(FileNotFoundError):
+        analyse(SAMPLE, rules=str(tmp_path / "nope.json"))

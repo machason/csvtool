@@ -34,10 +34,16 @@ def main(argv=None):
                         default="median",
                         help="imputation strategy for missing values "
                              "(default: median)")
+    parser.add_argument("--rules", metavar="FILE",
+                        help="JSON file of per-column rules, e.g. "
+                             "{\"Age\": {\"strategy\": \"mean\"}, "
+                             "\"default\": {\"impute\": false}}")
     args = parser.parse_args(argv)
 
     clean = not args.no_clean
     kwargs = {} if args.no_clean else {"strategy": args.strategy}
+    if args.rules:
+        kwargs["rules"] = args.rules
 
     try:
         profile = None

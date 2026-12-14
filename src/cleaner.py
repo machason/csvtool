@@ -80,26 +80,76 @@ def clean_records(records, columns, drop_duplicates=True):
     return cleaned, report
 
 
-def coerce_numeric(records, columns):
-    """Convert numeric string columns to float, in place on copies.
+def _resolve_rules(rules, columns, strategy):
+    """Normalise a per-column rules mapping into {column: settings}.
+
+    settings keys: coerce (bool), impute (bool), strategy (str|None).
+    Missing entries fall back to the global defaults: coerce=True,
+    impute=True, strategy=<given strategy>.
+
+    rules may be:
+      None                                   -> global defaults
+      {"Age": {"strategy": "mean"}, ...}
+      {"default": {"coerce": False}, ...}    -> "default" is the fallback
+      {"Age": "mean"}                        -> shorthand for strategy
+    """
+    resolved = {}
+    rules = rules or {}
+    fallback = rules.get("default") or {}
+    if isinstance(fallback, str):
+        fallback = {"strategy": fallback}
+
+    for column in columns:
+        entry = rules.get(column, fallback)
+        if isinstance(entry, str):
+            entry = {"strategy": entry}
+        entry = dict(entry or {})
+
+        coerce = entry.get("coerce")
+        if coerce is None:
+            coerce = True
+
+        impute = entry.get("impute")
+        if impute is None:
+            impute = True
+
+        column_strategy = entry.get("strategy", strategy)
+        if entry.get("strategy") is None:
+            column_strategy = None
+
+        resolved[column] = {"coerce": coerce, "impute": impute,
+                           "strategy": column_strategy}
+
+    return resolved
+
+
+def coerce_numeric(records, columns, rules=None, strategy=None):
+    """Convert numeric string columns to int/float, in place on copies.
 
     A column is coerced only if every non-blank value parses as a number, so
     "32, Mary" in a column never half-converts. Blank cells stay None.
+    Per-column control: rules[col]["coerce"] = False skips that column.
 
     Returns (records, report) where report maps column -> {"converted": n} and
-    report["_skipped"] lists columns left as text.
+    report["_skipped"] lists columns left as text (including disabled ones).
     """
+    settings = _resolve_rules(rules, columns, strategy or "median")
     out = [dict(row) for row in records]
     report = {}
     skipped = []
 
     for column in columns:
+        if not settings[column]["coerce"]:
+            skipped.append(column)
+            continue
+
         values = [row.get(column) for row in out]
         present = [v for v in values if v is not None]
         if not _is_numeric_column(present):
             if present:
                 skipped.append(column)
             continue
+
         converted = 0
         for row in out:
             value = row.get(column)
@@ -129,22 +179,25 @@ def _mode(values):
     return best
 
 
-def impute_missing(records, columns, strategy="median"):
+def impute_missing(records, columns, strategy="median", rules=None):
     """Fill None cells in place on copies.
 
-    strategy:
-      "median" - numeric columns get the median, text columns the mode
-      "mean"   - numeric columns get the mean, text columns the mode
-      "mode"   - everything gets the mode
+    Per-column rules override the global strategy: rules[col]["strategy"] picks
+    median/mean/mode for that column, and rules[col]["impute"] = False skips it.
+    Numeric columns use the numeric strategy; text columns always use the mode.
 
     Columns that are entirely blank are left empty (no value to estimate from).
     Returns (records, report); report maps column -> {"filled": n,
     "strategy": ..., "value": ...}.
     """
+    settings = _resolve_rules(rules, columns, strategy)
     out = [dict(row) for row in records]
     report = {}
 
     for column in columns:
+        if not settings[column]["impute"]:
+            continue
+
         blanks = [i for i, row in enumerate(out) if row.get(column) is None]
         if not blanks:
             continue
@@ -155,15 +208,16 @@ def impute_missing(records, columns, strategy="median"):
 
         present = [str(v) for v in present]
         numeric = _is_numeric_column(present)
+        column_strategy = settings[column]["strategy"] or strategy
         fill_value = None
-        used = strategy
+        used = column_strategy
 
-        if strategy == "mode":
+        if column_strategy == "mode" or not numeric:
             fill_value = _mode(present)
             used = "mode"
-        elif numeric:
+        else:
             numbers = [float(v) for v in present]
-            if strategy == "mean":
+            if column_strategy == "mean":
                 fill_value = sum(numbers) / len(numbers)
             else:
                 ordered = sorted(numbers)
@@ -173,10 +227,7 @@ def impute_missing(records, columns, strategy="median"):
             # keep integer-valued fills as ints so the export stays tidy
             if float(fill_value).is_integer():
                 fill_value = int(fill_value)
-            used = "mean" if strategy == "mean" else "median"
-        else:
-            fill_value = _mode(present)
-            used = "mode"
+            used = "mean" if column_strategy == "mean" else "median"
 
         for i in blanks:
             out[i][column] = fill_value
@@ -217,22 +268,29 @@ def clean_dataset(data, numeric_fill_columns=None, strategy="median"):
 
 
 def clean_all(records, columns, drop_duplicates=True, coerce=True,
-              impute=True, strategy="median"):
+              impute=True, strategy="median", rules=None):
     """Full clean: nullify -> dedupe -> coerce -> impute.
+
+    Per-column control via rules: {column: {"coerce": bool, "impute": bool,
+    "strategy": "median"|"mean"|"mode"}, "default": {...}}.
 
     Returns (cleaned_records, report).
     """
+    settings = _resolve_rules(rules, columns, strategy)
     cleaned, report = clean_records(records, columns,
                                    drop_duplicates=drop_duplicates)
 
     if coerce:
-        cleaned, coerced = coerce_numeric(cleaned, columns)
+        cleaned, coerced = coerce_numeric(cleaned, columns,
+                                         rules=rules, strategy=strategy)
         report["coerced"] = {k: v for k, v in coerced.items()
                             if not k.startswith("_")}
         report["coercion_skipped"] = coerced.get("_skipped", [])
 
     if impute:
-        cleaned, imputed = impute_missing(cleaned, columns, strategy=strategy)
+        cleaned, imputed = impute_missing(cleaned, columns,
+                                         strategy=strategy, rules=rules)
         report["imputed"] = imputed
 
+    report["rules"] = {c: dict(settings[c]) for c in columns}
     return cleaned, report
