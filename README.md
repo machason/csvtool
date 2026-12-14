@@ -8,22 +8,33 @@ lives in a virtualenv.
 
 ## Layout
 
-  src/loader.py      read/write CSV (auto-detects delimiter, fixes headers)
-  src/cleaner.py     nullify blanks, drop duplicates, optional row drops
-  src/inspector.py   profile a dataset
-  src/analyzer.py    load -> clean -> profile + JSON/CSV output helpers
-  src/main.py        CLI
-  tests/test_analyzer.py   58 tests
+  src/csvtool/loader.py      read/write CSV (auto-detects delimiter, fixes headers)
+  src/csvtool/cleaner.py     nullify blanks, drop duplicates, optional row drops
+  src/csvtool/inspector.py   profile a dataset
+  src/csvtool/analyzer.py    load -> clean -> profile + JSON/CSV output helpers
+  src/csvtool/__main__.py    CLI entry point (the csvtool command)
+  src/csvtool/data/sample.csv  bundled sample used when no path is given
+  tests/test_analyzer.py   64 tests
   data/cleaned/sample.csv  sample input (has two blanks)
 
-## Run
+## Install and run
 
-  .venv/bin/python src/main.py
-  .venv/bin/python src/main.py path/to/file.csv
-  .venv/bin/python src/main.py --json reports/out.json
-  .venv/bin/python src/main.py --export reports/cleaned.csv
-  .venv/bin/python src/main.py --json out.json --export out.csv --no-clean
-  .venv/bin/python src/main.py --strategy mean          # or "mode"
+    pip install .
+    csvtool data.csv
+    csvtool data.csv --export cleaned.csv
+    csvtool data.csv --json report.json
+    csvtool data.csv --json out.json --export out.csv --no-clean
+    csvtool data.csv --strategy mean              # or "mode"
+    csvtool data.csv --quiet --export out.csv     # one-line output for scripts
+
+With no argument it analyses the bundled sample. Works from any directory.
+
+For development (editable install, run straight from the source tree):
+
+    pip install -e ".[dev]"
+    pytest
+
+
 
 ### Identifier columns
 
@@ -34,7 +45,7 @@ Real measures (`amount`, `age`, `score`, …) still convert to numbers.
 
 To coerce an identifier anyway (you know the zeros don't matter):
 
-    .venv/bin/python src/main.py data.csv --force-coerce id
+    csvtool data.csv --force-coerce id
 
 Pass a comma-separated list for several. The skipped identifiers appear in
 `coercion_skipped` in the report.
@@ -45,6 +56,9 @@ headers are renamed (`id_2`) and rows wider or narrower than the header are
 padded/truncated, with the counts reported as WARNING and in `ragged_rows`.
 Rows are all read into memory, so a file is fine up to roughly 100k rows
 (200k x 7 columns: about 5s end to end).
+
+Command name is `csvtool` (package name `csvtool`, import as `csvtool.analyse`
+etc. in Python).
 
 Cleaning order: nullify blanks -> drop exact duplicates -> coerce numeric
 columns to numbers (a column is coerced only if all non-blank values are
@@ -108,7 +122,7 @@ for fully numeric columns; blanks are excluded from those calculations.
 
 ## Test
 
-  .venv/bin/python -m pytest -q
+    pytest
 
 ## Verified (2026-12-14)
 

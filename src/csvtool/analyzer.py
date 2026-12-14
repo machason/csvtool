@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-from cleaner import clean_all
-from inspector import inspect_dataset
-from loader import load_csv, write_csv
+from .cleaner import clean_all
+from .inspector import inspect_dataset
+from .loader import load_csv, write_csv
 
 
 def load_rules(path):

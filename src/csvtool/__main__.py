@@ -13,17 +13,20 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from analyzer import analyse, analyse_to_json, export_cleaned, render  # noqa: E402
+from .analyzer import analyse, analyse_to_json, export_cleaned, render  # noqa: E402
 
 DEFAULT_PATH = "data/cleaned/sample.csv"
+
+# When run from a source checkout, fall back to the bundled sample rather
+# than failing when the relative default isn't there.
+_BUNDLED_SAMPLE = Path(__file__).resolve().parent / "data" / "sample.csv"
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Profile a CSV dataset.")
-    parser.add_argument("path", nargs="?", default=DEFAULT_PATH,
-                        help=f"path to the CSV (default: {DEFAULT_PATH})")
+    parser.add_argument("path", nargs="?", default=None,
+                        help=f"path to the CSV (default: {DEFAULT_PATH}, "
+                             f"or the bundled sample if run from a checkout)")
     parser.add_argument("--json", metavar="OUT",
                         help="write the profile as JSON to OUT")
     parser.add_argument("--export", metavar="OUT",
@@ -41,7 +44,18 @@ def main(argv=None):
     parser.add_argument("--force-coerce", metavar="COL[,COL...]",
                         help="coerce these columns even if their name looks "
                              "like an identifier (e.g. --force-coerce id,code)")
+    parser.add_argument("--quiet", action="store_true",
+                        help="print only the export confirmation, no report")
     args = parser.parse_args(argv)
+
+    path = args.path
+    if path is None:
+        if Path(DEFAULT_PATH).exists():
+            path = DEFAULT_PATH
+        elif _BUNDLED_SAMPLE.exists():
+            path = str(_BUNDLED_SAMPLE)
+        else:
+            path = DEFAULT_PATH
 
     clean = not args.no_clean
     kwargs = {} if args.no_clean else {"strategy": args.strategy}
@@ -53,21 +67,22 @@ def main(argv=None):
     try:
         profile = None
         if args.json:
-            profile = analyse_to_json(args.path, args.json, clean=clean,
+            profile = analyse_to_json(path, args.json, clean=clean,
                                      **kwargs)
         else:
-            profile, _, _ = analyse(args.path, clean=clean, **kwargs)
+            profile, _, _ = analyse(path, clean=clean, **kwargs)
 
         if args.export:
-            rows, columns = export_cleaned(args.path, args.export,
+            rows, columns = export_cleaned(path, args.export,
                                           clean=clean, **kwargs)
             print(f"Exported {rows} rows to {args.export} "
                   f"({len(columns)} columns)")
+        if not args.quiet:
+            print(render(profile))
     except (FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    print(render(profile))
     return 0
 
 

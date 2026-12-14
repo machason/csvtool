@@ -5,12 +5,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from analyzer import analyse, export_cleaned, render  # noqa: E402
-from cleaner import clean_all, is_identifier_column, clean_records  # noqa: E402
-from inspector import inspect_dataset  # noqa: E402
-from loader import load_csv, write_csv  # noqa: E402
-from inspector import inspect_dataset  # noqa: E402
-from main import main  # noqa: E402
+from csvtool.analyzer import analyse, export_cleaned, render
+from csvtool.cleaner import clean_all, is_identifier_column, clean_records
+from csvtool.inspector import inspect_dataset
+from csvtool.loader import load_csv, write_csv
+from csvtool.__main__ import main
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "cleaned" / "sample.csv"
 
@@ -144,12 +143,12 @@ def test_summary_stats_excludes_text_columns(loaded):
 
 
 def test_summarize_numeric_all_blank_is_not_numeric():
-    from inspector import summarize_numeric
+    from csvtool.inspector import summarize_numeric
     assert summarize_numeric(["", ""]) is None
 
 
 def test_summarize_numeric_returns_none_for_non_numeric():
-    from inspector import summarize_numeric
+    from csvtool.inspector import summarize_numeric
     assert summarize_numeric(["abc", "1"]) is None
 
 
@@ -186,7 +185,7 @@ def test_export_drops_duplicates(tmp_path):
 
 
 def test_cli_export_flag(tmp_path, capsys):
-    from main import main
+    from csvtool.__main__ import main
     out = tmp_path / "cli_cleaned.csv"
     code = main([str(SAMPLE), "--export", str(out)])
     assert code == 0
@@ -370,7 +369,7 @@ def test_rules_file_via_analyse(tmp_path):
 
 
 def test_rules_missing_file_raises(tmp_path):
-    from analyzer import analyse
+    from csvtool.analyzer import analyse
     with pytest.raises(FileNotFoundError):
         analyse(SAMPLE, rules=str(tmp_path / "nope.json"))
 
@@ -437,7 +436,7 @@ def test_no_drop_rule_keeps_rows():
 
 
 def test_drop_rows_helper_direct():
-    from cleaner import drop_rows_with_missing
+    from csvtool.cleaner import drop_rows_with_missing
     rows = [{"a": "1", "b": "x"}, {"a": "", "b": "y"}]
     kept, dropped = drop_rows_with_missing(rows, ["a", "b"], ["a"])
     assert len(kept) == 1
@@ -447,7 +446,7 @@ def test_drop_rows_helper_direct():
 
 
 def test_drop_rows_helper_ignores_unknown_columns():
-    from cleaner import drop_rows_with_missing
+    from csvtool.cleaner import drop_rows_with_missing
     kept, dropped = drop_rows_with_missing([{"a": "1"}], ["a"], ["zzz"])
     assert len(kept) == 1 and dropped == 0
 
@@ -468,10 +467,13 @@ def test_drop_rows_via_cli_rules(tmp_path):
     rules.write_text('{"default": {"impute": false}, '
                      '"Age": {"drop_if_missing": true}}')
     out = tmp_path / "out.csv"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = (str(Path(__file__).resolve().parents[1] / "src")
+                        + os.pathsep + env.get("PYTHONPATH", ""))
     result = subprocess.run(
-        [sys.executable, "src/main.py", str(src), "--rules", str(rules),
+        [sys.executable, "-m", "csvtool", str(src), "--rules", str(rules),
          "--export", str(out)],
-        capture_output=True, text=True, cwd=os.getcwd(),
+        capture_output=True, text=True, cwd=os.getcwd(), env=env,
     )
     assert result.returncode == 0, result.stderr
     lines = out.read_text().strip().split("\n")
@@ -604,3 +606,31 @@ def test_measure_names_are_not_identifiers():
     for name in ("amount", "price", "age", "experience_years",
                  "score", "farm_size_acres", "total"):
         assert not is_identifier_column(name), name
+
+
+def test_cli_quiet_export_prints_only_confirmation(tmp_path):
+    import subprocess, sys, os
+    src = tmp_path / "in.csv"
+    src.write_text("id,Age\n1,30\n2,\n")
+    out = tmp_path / "out.csv"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [sys.executable, "-m", "csvtool", str(src), "--quiet", "--export", str(out)],
+        capture_output=True, text=True, cwd=os.getcwd(), env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().startswith("Exported")
+    assert "DATASET INSPECTION" not in result.stdout
+
+
+def test_cli_no_args_uses_bundled_sample(tmp_path):
+    import subprocess, sys, os
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    result = subprocess.run(
+        [sys.executable, "-m", "csvtool"],
+        capture_output=True, text=True, cwd=str(tmp_path), env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Rows: 9" in result.stdout
