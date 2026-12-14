@@ -30,19 +30,26 @@ def main(argv=None):
                         help="write the cleaned dataset as CSV to OUT")
     parser.add_argument("--no-clean", action="store_true",
                         help="skip cleaning before profiling")
+    parser.add_argument("--strategy", choices=("median", "mean", "mode"),
+                        default="median",
+                        help="imputation strategy for missing values "
+                             "(default: median)")
     args = parser.parse_args(argv)
 
     clean = not args.no_clean
+    kwargs = {} if args.no_clean else {"strategy": args.strategy}
 
     try:
         profile = None
         if args.json:
-            profile = analyse_to_json(args.path, args.json, clean=clean)
+            profile = analyse_to_json(args.path, args.json, clean=clean,
+                                     **kwargs)
         else:
-            profile, _, _ = analyse(args.path, clean=clean)
+            profile, _, _ = analyse(args.path, clean=clean, **kwargs)
 
         if args.export:
-            rows, columns = export_cleaned(args.path, args.export, clean=clean)
+            rows, columns = export_cleaned(args.path, args.export,
+                                          clean=clean, **kwargs)
             print(f"Exported {rows} rows to {args.export} "
                   f"({len(columns)} columns)")
     except (FileNotFoundError, ValueError) as exc:

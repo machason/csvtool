@@ -1,4 +1,10 @@
-"""Clean rows: normalise blanks, drop exact duplicates, and report what changed."""
+"""Clean rows: nullify blanks, coerce numeric columns, drop exact duplicates,
+and optionally impute missing values.
+
+Pipeline order matters and is fixed: nullify blanks -> drop duplicates ->
+coerce numeric columns -> impute remaining gaps. Coercion runs after duplicate
+removal so a duplicate can't mask a parse failure.
+"""
 
 MISSING = None
 
@@ -11,10 +17,28 @@ def _normalise(value):
     return text if text != "" else None
 
 
+def _parse_number(value):
+    """Return a float, or None if the value is not numeric."""
+    if value is None:
+        return None
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_numeric_column(values):
+    """True if every non-blank value parses as a number and at least one exists."""
+    parsed = [_parse_number(v) for v in values]
+    if not any(p is not None for p in parsed):
+        return False
+    return all(p is not None for p in parsed)
+
+
 def clean_records(records, columns, drop_duplicates=True):
     """Return (cleaned_records, report).
 
-    - Blanks (None or whitespace-only) become None.
+    - Blanks (None or whitespace-only) become None and are counted.
     - With drop_duplicates=True, rows identical across all columns keep the
       first occurrence and are counted in report["dropped_duplicates"].
     """
@@ -51,91 +75,164 @@ def clean_records(records, columns, drop_duplicates=True):
         "output_rows": len(cleaned),
         "dropped_duplicates": dropped_duplicates,
         "nullified_blanks": nullified_blanks,
- 
-
     }
 
     return cleaned, report
 
- 
-from statistics import median
 
+def coerce_numeric(records, columns):
+    """Convert numeric string columns to float, in place on copies.
 
-def clean_dataset(data, numeric_fill_columns=None):
+    A column is coerced only if every non-blank value parses as a number, so
+    "32, Mary" in a column never half-converts. Blank cells stay None.
+
+    Returns (records, report) where report maps column -> {"converted": n} and
+    report["_skipped"] lists columns left as text.
     """
-    Clean a dataset by removing duplicate records
-    and optionally filling missing numeric values.
+    out = [dict(row) for row in records]
+    report = {}
+    skipped = []
 
-    The original dataset is not modified.
+    for column in columns:
+        values = [row.get(column) for row in out]
+        present = [v for v in values if v is not None]
+        if not _is_numeric_column(present):
+            if present:
+                skipped.append(column)
+            continue
+        converted = 0
+        for row in out:
+            value = row.get(column)
+            if value is None:
+                continue
+            number = _parse_number(value)
+            if number is not None:
+                # keep whole numbers as ints so exported CSV stays tidy
+                row[column] = int(number) if number.is_integer() else number
+                converted += 1
+        report[column] = {"converted": converted}
+
+    report["_skipped"] = skipped
+    return out, report
+
+
+def _mode(values):
+    """Most common value; ties go to the first encountered. None if empty."""
+    best, best_count = None, 0
+    counts = {}
+    for v in values:
+        if v is None:
+            continue
+        counts[v] = counts.get(v, 0) + 1
+        if counts[v] > best_count:
+            best, best_count = v, counts[v]
+    return best
+
+
+def impute_missing(records, columns, strategy="median"):
+    """Fill None cells in place on copies.
+
+    strategy:
+      "median" - numeric columns get the median, text columns the mode
+      "mean"   - numeric columns get the mean, text columns the mode
+      "mode"   - everything gets the mode
+
+    Columns that are entirely blank are left empty (no value to estimate from).
+    Returns (records, report); report maps column -> {"filled": n,
+    "strategy": ..., "value": ...}.
     """
+    out = [dict(row) for row in records]
+    report = {}
 
-    columns = data["columns"]
+    for column in columns:
+        blanks = [i for i, row in enumerate(out) if row.get(column) is None]
+        if not blanks:
+            continue
 
-    # Create a copy of the records
-    records = [row.copy() for row in data["records"]]
+        present = [row.get(column) for row in out if row.get(column) is not None]
+        if not present:
+            continue  # entirely blank: nothing to estimate from
 
-    # Step 1: Remove exact duplicate records
-    unique_records = []
-    seen = set()
-    duplicates_removed = 0
+        present = [str(v) for v in present]
+        numeric = _is_numeric_column(present)
+        fill_value = None
+        used = strategy
 
-    for row in records:
-        record_tuple = tuple(row.get(column) for column in columns)
-
-        if record_tuple in seen:
-            duplicates_removed += 1
+        if strategy == "mode":
+            fill_value = _mode(present)
+            used = "mode"
+        elif numeric:
+            numbers = [float(v) for v in present]
+            if strategy == "mean":
+                fill_value = sum(numbers) / len(numbers)
+            else:
+                ordered = sorted(numbers)
+                n = len(ordered)
+                fill_value = (ordered[n // 2] if n % 2
+                              else (ordered[n // 2 - 1] + ordered[n // 2]) / 2)
+            # keep integer-valued fills as ints so the export stays tidy
+            if float(fill_value).is_integer():
+                fill_value = int(fill_value)
+            used = "mean" if strategy == "mean" else "median"
         else:
-            seen.add(record_tuple)
-            unique_records.append(row)
+            fill_value = _mode(present)
+            used = "mode"
 
-    records = unique_records
+        for i in blanks:
+            out[i][column] = fill_value
 
-    # Step 2: Fill selected missing numeric values
-    imputed_values = {}
+        report[column] = {"filled": len(blanks), "strategy": used,
+                          "value": fill_value}
 
-    if numeric_fill_columns:
-        for column in numeric_fill_columns:
+    return out, report
 
-            if column not in columns:
-                raise ValueError(f"Column not found: {column}")
 
-            valid_values = []
+def clean_dataset(data, numeric_fill_columns=None, strategy="median"):
+    """Clean a dataset: drop duplicates, coerce numerics, impute.
 
-            for row in records:
-                value = row.get(column, "")
+    Kept for backwards compatibility. numeric_fill_columns, if given, restricts
+    imputation to those columns; otherwise every column with gaps is imputed.
+    """
+    columns = data["columns"]
+    records = [dict(row) for row in data["records"]]
 
-                if value is not None and value.strip() != "":
-                    try:
-                        valid_values.append(float(value))
-                    except ValueError:
-                        raise ValueError(
-                            f"Column '{column}' contains non-numeric data."
-                        )
+    cleaned, report = clean_records(records, columns, drop_duplicates=True)
+    cleaned, coerced = coerce_numeric(cleaned, columns)
+    report["coerced"] = {k: v for k, v in coerced.items() if not k.startswith("_")}
+    report["coercion_skipped"] = coerced.get("_skipped", [])
 
-            if not valid_values:
-                raise ValueError(
-                    f"Cannot calculate median for '{column}'."
-                )
-
-            column_median = median(valid_values)
-            filled_count = 0
-
-            for row in records:
-                value = row.get(column, "")
-
-                if value is None or value.strip() == "":
-                    row[column] = str(column_median)
-                    filled_count += 1
-
-            imputed_values[column] = {
-                "median": column_median,
-                "filled": filled_count
-            }
+    targets = numeric_fill_columns or columns
+    imputed_records, imputed = impute_missing(cleaned, [c for c in targets
+                                                      if c in columns],
+                                             strategy=strategy)
+    report["imputed"] = imputed
 
     return {
         "columns": columns,
-        "records": records,
-        "duplicates_removed": duplicates_removed,
-        "imputed_values": imputed_values
+        "records": imputed_records,
+        "duplicates_removed": report["dropped_duplicates"],
+        "nullified_blanks": report["nullified_blanks"],
+        "imputed_values": imputed,
     }
-   
+
+
+def clean_all(records, columns, drop_duplicates=True, coerce=True,
+              impute=True, strategy="median"):
+    """Full clean: nullify -> dedupe -> coerce -> impute.
+
+    Returns (cleaned_records, report).
+    """
+    cleaned, report = clean_records(records, columns,
+                                   drop_duplicates=drop_duplicates)
+
+    if coerce:
+        cleaned, coerced = coerce_numeric(cleaned, columns)
+        report["coerced"] = {k: v for k, v in coerced.items()
+                            if not k.startswith("_")}
+        report["coercion_skipped"] = coerced.get("_skipped", [])
+
+    if impute:
+        cleaned, imputed = impute_missing(cleaned, columns, strategy=strategy)
+        report["imputed"] = imputed
+
+    return cleaned, report

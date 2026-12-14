@@ -3,13 +3,17 @@
 import json
 from pathlib import Path
 
-from cleaner import clean_records
+from cleaner import clean_all
 from inspector import inspect_dataset
 from loader import load_csv, write_csv
 
 
-def analyse(file_path, drop_duplicates=True, clean=True):
-    """Load a CSV and return (profile, cleaned_records, columns)."""
+def analyse(file_path, drop_duplicates=True, coerce=True, impute=True,
+            strategy="median", clean=True):
+    """Load a CSV and return (profile, cleaned_records, columns).
+
+    With clean=False the raw loaded data is profiled untouched.
+    """
     loaded = load_csv(file_path)
     columns = loaded["columns"]
     records = loaded["records"]
@@ -18,8 +22,13 @@ def analyse(file_path, drop_duplicates=True, clean=True):
         profile = inspect_dataset(loaded)
         return profile, records, columns
 
-    cleaned, clean_report = clean_records(records, columns,
-                                        drop_duplicates=drop_duplicates)
+    cleaned, clean_report = clean_all(
+        records, columns,
+        drop_duplicates=drop_duplicates,
+        coerce=coerce,
+        impute=impute,
+        strategy=strategy,
+    )
     profile = inspect_dataset({"columns": columns, "records": cleaned},
                             clean_report=clean_report)
     return profile, cleaned, columns
@@ -38,6 +47,19 @@ def render(profile):
                  f"  output rows:           {cleaning['output_rows']}",
                  f"  duplicates dropped:    {cleaning['dropped_duplicates']}",
                  f"  blanks nullified:      {cleaning['nullified_blanks']}"]
+
+        imputed = cleaning.get("imputed") or {}
+        if imputed:
+            lines += ["", "IMPUTED:"]
+            for column, info in imputed.items():
+                lines.append(f"  {column}: {info['filled']} blank(s) filled "
+                             f"with {info['strategy']} = {info['value']}")
+
+        coerced = cleaning.get("coerced") or {}
+        if coerced:
+            lines += ["", "COERCED TO NUMBER:"]
+            for column, info in coerced.items():
+                lines.append(f"  {column}: {info['converted']} value(s)")
 
     lines += ["", "MISSING VALUES:"]
     for column, count in profile["missing_values"].items():

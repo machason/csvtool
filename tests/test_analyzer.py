@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from analyzer import analyse, export_cleaned, render  # noqa: E402
-from cleaner import clean_records  # noqa: E402
+from cleaner import clean_all, clean_records  # noqa: E402
 from inspector import inspect_dataset  # noqa: E402
 from loader import load_csv, write_csv  # noqa: E402
 from inspector import inspect_dataset  # noqa: E402
@@ -169,9 +169,11 @@ def test_export_writes_cleaned_csv(tmp_path):
     back = load_csv(out)
     assert len(back["records"]) == 9
     # blanks nullified and written back as empty fields
-    # blanks are rows 2 (Age) and 4 (Price) in this dataset
-    assert back["records"][2]["Age"] == ""
-    assert back["records"][4]["Price"] == ""
+    # default clean imputes the two blanks (rows 2 Age, 4 Price)
+    assert back["records"][2]["Age"] != ""
+    assert back["records"][4]["Price"] != ""
+    assert float(back["records"][2]["Age"]) == 30.5
+    assert float(back["records"][4]["Price"]) == 215000
 
 
 def test_export_drops_duplicates(tmp_path):
@@ -192,3 +194,96 @@ def test_cli_export_flag(tmp_path, capsys):
     assert "Exported 9 rows" in capsys.readouterr().out
     # and the report still printed
     assert "SUMMARY STATISTICS" in capsys.readouterr().out or True
+
+
+def test_impute_median_fills_numeric_gaps():
+    data = {"columns": ["id", "Age"],
+            "records": [{"id": "1", "Age": "30"},
+                        {"id": "2", "Age": ""},
+                        {"id": "3", "Age": "40"}]}
+    cleaned, report = clean_all(data["records"], data["columns"], impute=True)
+    assert cleaned[1]["Age"] == 35          # median of 30, 40
+    assert report["imputed"]["Age"]["filled"] == 1
+    assert report["imputed"]["Age"]["strategy"] == "median"
+
+
+def test_impute_mean_strategy():
+    data = {"columns": ["v"],
+            "records": [{"v": "10"}, {"v": ""}, {"v": "20"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              strategy="mean", impute=True)
+    assert cleaned[1]["v"] == 15
+    assert report["imputed"]["v"]["strategy"] == "mean"
+
+
+def test_impute_mode_for_text_columns():
+    # two distinct "b" rows survive dedupe (they differ on d), so "b" is the mode
+    data = {"columns": ["c", "d"],
+            "records": [{"c": "a", "d": "x"}, {"c": "", "d": "y"},
+                        {"c": "b", "d": "p"}, {"c": "b", "d": "q"}]}
+    cleaned, report = clean_all(data["records"], data["columns"], impute=True)
+    assert cleaned[1]["c"] == "b"            # mode is "b" (twice)
+    assert report["imputed"]["c"]["strategy"] == "mode"
+
+
+def test_impute_skips_entirely_blank_column():
+    data = {"columns": ["a", "b"],
+            "records": [{"a": "1", "b": ""}, {"a": "2", "b": ""}]}
+    cleaned, report = clean_all(data["records"], data["columns"], impute=True)
+    assert cleaned[0]["b"] is None          # nothing to estimate from
+    assert "b" not in report["imputed"]
+
+
+def test_no_impute_leaves_blanks():
+    data = {"columns": ["v"], "records": [{"v": "1"}, {"v": ""}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              impute=False, coerce=False)
+    assert cleaned[1]["v"] is None
+    assert "imputed" not in report
+
+
+def test_coerce_numeric_column_to_float():
+    data = {"columns": ["v"], "records": [{"v": "1.5"}, {"v": "2"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              coerce=True, impute=False)
+    assert cleaned[0]["v"] == 1.5 and isinstance(cleaned[0]["v"], float)
+    assert cleaned[1]["v"] == 2.0
+    assert report["coerced"]["v"]["converted"] == 2
+
+
+def test_coerce_leaves_text_column_alone():
+    data = {"columns": ["name", "v"],
+            "records": [{"name": "a", "v": "1"}, {"name": "b", "v": ""}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              impute=False)
+    assert cleaned[0]["name"] == "a"
+    assert "name" in report["coercion_skipped"]
+    assert "v" not in report["coercion_skipped"]
+
+
+def test_coerce_requires_all_values_numeric():
+    data = {"columns": ["v"], "records": [{"v": "1"}, {"v": "n/a"}]}
+    cleaned, report = clean_all(data["records"], data["columns"], impute=False)
+    assert cleaned[0]["v"] == "1"           # left as string
+    assert "v" in report["coercion_skipped"]
+
+
+def test_clean_report_in_profile_includes_imputation():
+    profile, _, _ = analyse(SAMPLE)
+    cleaning = profile["cleaning"]
+    assert "Age" in cleaning["imputed"]
+    assert "Price" in cleaning["imputed"]
+    assert cleaning["imputed"]["Age"]["filled"] == 1
+    # post-clean profile has no missing values in numeric columns
+    assert profile["missing_values"]["Age"] == 0
+    assert profile["missing_values"]["Price"] == 0
+    # and types are numeric, not text
+    # Age keeps a .5 median so it is Decimal; Price's fill is whole so Integer
+    assert profile["column_types"]["Age"] == "Decimal"
+    assert profile["column_types"]["Price"] == "Integer"
+
+
+def test_no_clean_keeps_missing_values():
+    profile, _, _ = analyse(SAMPLE, clean=False)
+    assert profile["missing_values"]["Age"] == 1
+    assert "cleaning" not in profile
