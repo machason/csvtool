@@ -480,3 +480,44 @@ def test_drop_rows_via_cli_rules(tmp_path):
     assert len(lines) == 3
     assert lines[1] == "1,30"
     assert lines[2] == ",40"          # blank id kept, only Age blanks dropped
+
+
+def test_drop_whitespace_only_key_dropped():
+    data = {"columns": ["id", "Age"],
+            "records": [{"id": "1", "Age": "30"},
+                        {"id": "   ", "Age": "40"},
+                        {"id": "2", "Age": "50"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"id": {"drop_if_missing": True}})
+    assert len(cleaned) == 2
+    assert report["rows_dropped_missing"] == 1
+
+
+def test_drop_idempotent_when_no_blanks():
+    data = {"columns": ["id"], "records": [{"id": "1"}, {"id": "2"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"id": {"drop_if_missing": True}})
+    assert len(cleaned) == 2
+    assert report["rows_dropped_missing"] == 0
+
+
+def test_drop_all_rows_exported_as_header_only(tmp_path):
+    src = tmp_path / "in.csv"
+    src.write_text("id,Age\n,30\n2,\n")
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"id": {"drop_if_missing": true}, '
+                     '"Age": {"drop_if_missing": true}, '
+                     '"default": {"impute": false}}')
+    out = tmp_path / "out.csv"
+    code = main([str(src), "--rules", str(rules), "--export", str(out)])
+    assert code == 0
+    assert out.read_text().strip() == "id,Age"
+
+
+def test_drop_unknown_case_column_is_noop():
+    # column names are case-sensitive; a mismatched key silently drops nothing
+    data = {"columns": ["ID"], "records": [{"ID": ""}, {"ID": "1"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"id": {"drop_if_missing": True}})
+    assert len(cleaned) == 2
+    assert report["rows_dropped_missing"] == 0
