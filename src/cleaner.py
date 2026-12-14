@@ -113,14 +113,43 @@ def _resolve_rules(rules, columns, strategy):
         if impute is None:
             impute = True
 
+        drop_if_missing = entry.get("drop_if_missing")
+        if drop_if_missing is None:
+            drop_if_missing = False
+
         column_strategy = entry.get("strategy", strategy)
         if entry.get("strategy") is None:
             column_strategy = None
 
         resolved[column] = {"coerce": coerce, "impute": impute,
+                           "drop_if_missing": drop_if_missing,
                            "strategy": column_strategy}
 
     return resolved
+
+
+def _is_blank(value):
+    """True for None and whitespace-only strings."""
+    return value is None or (isinstance(value, str) and value.strip() == "")
+
+
+def drop_rows_with_missing(records, columns, drop_columns):
+    """Drop rows where any column in drop_columns is blank.
+
+    Returns (kept_rows, dropped_count). Rows are copied, the input is not
+    modified. Columns in drop_columns that do not exist are ignored.
+    """
+    drop_columns = [c for c in drop_columns if c in columns]
+    if not drop_columns:
+        return [dict(row) for row in records], 0
+
+    kept, dropped = [], 0
+    for row in records:
+        if any(_is_blank(row.get(column)) for column in drop_columns):
+            dropped += 1
+            continue
+        kept.append(dict(row))
+    return kept, dropped
 
 
 def coerce_numeric(records, columns, rules=None, strategy=None):
@@ -279,6 +308,16 @@ def clean_all(records, columns, drop_duplicates=True, coerce=True,
     settings = _resolve_rules(rules, columns, strategy)
     cleaned, report = clean_records(records, columns,
                                    drop_duplicates=drop_duplicates)
+
+    # Row filtering: drop rows with a missing key column. Runs after dedupe
+    # so duplicates are counted on the full data, not the survivors.
+    drop_columns = [c for c in columns if settings[c]["drop_if_missing"]]
+    if drop_columns:
+        cleaned, dropped_rows = drop_rows_with_missing(cleaned, columns,
+                                                      drop_columns)
+        report["rows_dropped_missing"] = dropped_rows
+    else:
+        report["rows_dropped_missing"] = 0
 
     if coerce:
         cleaned, coerced = coerce_numeric(cleaned, columns,

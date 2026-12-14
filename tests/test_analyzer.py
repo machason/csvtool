@@ -373,3 +373,110 @@ def test_rules_missing_file_raises(tmp_path):
     from analyzer import analyse
     with pytest.raises(FileNotFoundError):
         analyse(SAMPLE, rules=str(tmp_path / "nope.json"))
+
+
+def test_drop_if_missing_drops_rows():
+    data = {"columns": ["id", "Age"],
+            "records": [{"id": "1", "Age": "30"},
+                        {"id": "2", "Age": ""},
+                        {"id": "3", "Age": "40"}]}
+    # drop rows where Age is blank; id is complete
+    rules = {"Age": {"drop_if_missing": True}, "id": {"impute": False}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    assert len(cleaned) == 2
+    assert report["rows_dropped_missing"] == 1
+    assert cleaned[0]["id"] == 1
+    assert cleaned[1]["id"] == 3
+
+
+def test_drop_if_missing_on_multiple_columns():
+    data = {"columns": ["id", "a", "b"],
+            "records": [{"id": "1", "a": "1", "b": "x"},
+                        {"id": "2", "a": "", "b": "y"},
+                        {"id": "3", "a": "3", "b": ""},
+                        {"id": "", "a": "4", "b": "z"}]}
+    rules = {"id": {"drop_if_missing": True},
+             "a": {"drop_if_missing": True},
+             "b": {"drop_if_missing": True}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    assert len(cleaned) == 1
+    assert cleaned[0]["id"] == 1
+    assert report["rows_dropped_missing"] == 3
+
+
+def test_drop_if_missing_unknown_column_noop():
+    data = {"columns": ["id"], "records": [{"id": ""}, {"id": "1"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              rules={"nope": {"drop_if_missing": True}})
+    assert len(cleaned) == 2          # unknown column drops nothing
+    assert report["rows_dropped_missing"] == 0
+
+
+def test_drop_if_missing_with_duplicates():
+    data = {"columns": ["id", "Age"],
+            "records": [{"id": "1", "Age": ""},
+                        {"id": "1", "Age": ""},
+                        {"id": "2", "Age": "40"}]}
+    rules = {"Age": {"drop_if_missing": True}}
+    cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
+    # duplicate removed first, then the remaining id=1 row (blank Age) is dropped
+    assert len(cleaned) == 1
+    assert cleaned[0]["id"] == 2
+    assert report["dropped_duplicates"] == 1
+    assert report["rows_dropped_missing"] == 1
+
+
+def test_no_drop_rule_keeps_rows():
+    data = {"columns": ["id", "Age"],
+            "records": [{"id": "1", "Age": ""}, {"id": "", "Age": "30"}]}
+    cleaned, report = clean_all(data["records"], data["columns"])
+    assert len(cleaned) == 2
+    assert report["rows_dropped_missing"] == 0
+    assert "Age" in report["imputed"]
+
+
+def test_drop_rows_helper_direct():
+    from cleaner import drop_rows_with_missing
+    rows = [{"a": "1", "b": "x"}, {"a": "", "b": "y"}]
+    kept, dropped = drop_rows_with_missing(rows, ["a", "b"], ["a"])
+    assert len(kept) == 1
+    assert dropped == 1
+    # input untouched
+    assert rows[1]["a"] == ""
+
+
+def test_drop_rows_helper_ignores_unknown_columns():
+    from cleaner import drop_rows_with_missing
+    kept, dropped = drop_rows_with_missing([{"a": "1"}], ["a"], ["zzz"])
+    assert len(kept) == 1 and dropped == 0
+
+
+def test_rules_in_report_includes_drop_flag():
+    data = {"columns": ["id"], "records": [{"id": "1"}]}
+    _, report = clean_all(data["records"], data["columns"],
+                        rules={"id": {"drop_if_missing": True}})
+    assert report["rules"]["id"]["drop_if_missing"] is True
+
+
+def test_drop_rows_via_cli_rules(tmp_path):
+    import subprocess, sys, os
+    src = tmp_path / "in.csv"
+    src.write_text("id,Age\n1,30\n,40\n2,\n")
+    rules = tmp_path / "rules.json"
+    # drop rows with blank Age; do not impute, so the blank-id row stays visible
+    rules.write_text('{"default": {"impute": false}, '
+                     '"Age": {"drop_if_missing": true}}')
+    out = tmp_path / "out.csv"
+    result = subprocess.run(
+        [sys.executable, "src/main.py", str(src), "--rules", str(rules),
+         "--export", str(out)],
+        capture_output=True, text=True, cwd=os.getcwd(),
+    )
+    assert result.returncode == 0, result.stderr
+    lines = out.read_text().strip().split("\n")
+    assert lines[0] == "id,Age"
+    # row 2 (blank Age) dropped; the row with blank id survives because the
+    # drop rule is on Age only
+    assert len(lines) == 3
+    assert lines[1] == "1,30"
+    assert lines[2] == ",40"          # blank id kept, only Age blanks dropped

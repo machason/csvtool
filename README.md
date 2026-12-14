@@ -39,16 +39,41 @@ Per-column control via a JSON file and `--rules FILE.json`:
       "default": {"impute": true, "strategy": "median"},
       "Age":     {"strategy": "mean"},
       "Price":   {"impute": false},
+      "id":      {"drop_if_missing": true},
       "Notes":   {"coerce": false, "impute": false}
     }
 
-Each column accepts `coerce` (bool), `impute` (bool) and `strategy`
-(median|mean|mode). `"default"` is the fallback for any column not listed;
-a bare string like `"Age": "mean"` is shorthand for `{"strategy": "mean"}`.
-Unknown columns in the file are ignored.
+Each column accepts `coerce` (bool), `impute` (bool),
+`drop_if_missing` (bool) and `strategy` (median|mean|mode). `"default"` is
+the fallback for any column not listed; a bare string like `"Age": "mean"`
+is shorthand for `{"strategy": "mean"}`. Unknown columns in the file are
+ignored.
+
+`drop_if_missing` drops any row where that column is blank. It runs after
+duplicate removal, so duplicates are counted on the full data. Use
+`{"default": {"impute": false}}` together with it when you want rows dropped
+rather than filled.
 
 Example: `--rules /tmp/rules.json --export out.csv` keeps Price unfilled
 while still imputing Age with the mean, and coerces nothing else.
+
+With `drop_if_missing` the report gains `rows_dropped_missing` and the
+export is shorter. For example, dropping rows where `id` or `Age` is blank
+removes the id-less row and Sarah's blank Age, leaving 8 of 9 rows:
+
+    CLEANING:
+      input rows:            9
+      output rows:           9        # after dedupe, before row filtering
+      duplicates dropped:    0
+      blanks nullified:      2
+      rows_dropped_missing:  1        # rows dropped by drop_if_missing
+
+    Rows: 8 (9 input - 1 dropped). With both id and Age set to drop, only
+    one row actually qualifies in this sample: the id-less row also has a
+    blank Age, so it is removed once, not twice. A CSV with separate
+    offenders in the two columns would drop 2.
+
+    Exported 8 rows to out.csv (5 columns)
 
 `--json` writes the profile. `--export` writes the cleaned dataset as CSV and
 is independent of `--json` (use both, or either). `--no-clean` profiles the
@@ -63,7 +88,7 @@ for fully numeric columns; blanks are excluded from those calculations.
 
 ## Verified (2026-12-14)
 
-  40 passed
+  49 passed
   default run exits 0, prints the report including summary statistics
   --export writes the cleaned CSV independently of --json
   duplicates dropped on export (3-row dup file -> 2 rows)
@@ -73,6 +98,8 @@ for fully numeric columns; blanks are excluded from those calculations.
   per-column rules override strategy / imputation / coercion
   "default" fallback and string shorthand work
   rules file loaded through analyse(), missing file raises
+  drop_if_missing removes rows and counts them in rows_dropped_missing
+  drop rules compose with dedupe and with per-column imputation off
   missing file -> error on stderr, exit 1
   non-CSV extension -> error on stderr, exit 1
   --json writes valid JSON plus the cleaned CSV
