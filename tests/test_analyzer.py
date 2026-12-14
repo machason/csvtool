@@ -521,3 +521,50 @@ def test_drop_unknown_case_column_is_noop():
                               rules={"id": {"drop_if_missing": True}})
     assert len(cleaned) == 2
     assert report["rows_dropped_missing"] == 0
+
+
+def test_report_row_counts_reconcile_when_dropping(tmp_path):
+    src = tmp_path / "in.csv"
+    src.write_text("id,v\n1,10\n,20\n2,\n,30\n3,30\n")
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"id": {"drop_if_missing": true}, '
+                     '"default": {"impute": false}}')
+    prof, rows, _ = analyse(str(src), rules=rules)
+    c = prof["cleaning"]
+    assert c["input_rows"] == 5
+    assert c["rows_dropped_missing"] == 2
+    assert c["output_rows"] == 3
+    assert len(rows) == 3
+    assert c["input_rows"] == c["output_rows"] + c["rows_dropped_missing"]
+
+
+def test_delimiter_sniff_semicolon(tmp_path):
+    src = tmp_path / "semi.csv"
+    src.write_text("name;age;city\nAlice;30;Nairobi\nBob;;Mombasa\n", encoding="utf-8")
+    prof, _, _ = analyse(str(src), clean=False)
+    assert prof["columns"] == 3
+    assert "name" in prof["missing_values"]
+
+
+def test_duplicate_headers_are_renamed_not_collapsed(tmp_path):
+    src = tmp_path / "dup.csv"
+    src.write_text("id,id,name\n1,2,Alice\n", encoding="utf-8")
+    prof, _, _ = analyse(str(src), clean=False)
+    assert "id_2" in prof["missing_values"]
+    assert prof["missing_values"]["id_2"] == 0
+
+
+def test_ragged_rows_are_padded_not_crashing(tmp_path):
+    src = tmp_path / "ragged.csv"
+    src.write_text("id,name,age\n1,Alice,30\n2,Bob\n3,Carol,25,extra\n", encoding="utf-8")
+    prof, _, _ = analyse(str(src), clean=False)
+    assert prof["ragged_rows"] == 2
+    assert prof["ragged_cells"] == 2
+
+
+def test_bom_stripped_from_first_header(tmp_path):
+    src = tmp_path / "bom.csv"
+    src.write_text("\ufeffid,name,age\n1,Alice,30\n", encoding="utf-8")
+    prof, _, _ = analyse(str(src), clean=False)
+    assert "id" in prof["missing_values"]
+    assert "\ufeffid" not in prof["missing_values"]

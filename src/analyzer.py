@@ -54,6 +54,10 @@ def render(profile):
     lines = ["===== DATASET INSPECTION =====",
              f"Rows: {profile['rows']}",
              f"Columns: {profile['columns']}"]
+    if profile.get("ragged_rows"):
+        lines.append(f"WARNING: {profile['ragged_rows']} row(s) wider/narrower "
+                     f"than the header ({profile['ragged_cells']} cell(s) "
+                     f"lost or padded)")
 
     cleaning = profile.get("cleaning")
     if cleaning is not None:
@@ -61,7 +65,8 @@ def render(profile):
                  f"  input rows:            {cleaning['input_rows']}",
                  f"  output rows:           {cleaning['output_rows']}",
                  f"  duplicates dropped:    {cleaning['dropped_duplicates']}",
-                 f"  blanks nullified:      {cleaning['nullified_blanks']}"]
+                 f"  blanks nullified:      {cleaning['nullified_blanks']}",
+                 f"  rows dropped (missing):{cleaning['rows_dropped_missing']:>6}"]
 
         imputed = cleaning.get("imputed") or {}
         if imputed:

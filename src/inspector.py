@@ -62,6 +62,8 @@ def inspect_dataset(data, clean_report=None):
     """
     columns = list(data["columns"])
     records = list(data["records"])
+    ragged_rows = data.get("ragged_rows", 0)
+    ragged_cells = data.get("ragged_cells", 0)
 
     # Work from a normalised view so missing counting and type inference agree.
     normalised = [
@@ -109,6 +111,8 @@ def inspect_dataset(data, clean_report=None):
     report = {
         "rows": len(records),
         "columns": len(columns),
+        "ragged_rows": ragged_rows,
+        "ragged_cells": ragged_cells,
         "missing_values": missing_values,
         "duplicates": duplicates,
         "unique_values": unique_values,

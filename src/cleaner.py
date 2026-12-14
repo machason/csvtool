@@ -306,8 +306,11 @@ def clean_all(records, columns, drop_duplicates=True, coerce=True,
     Returns (cleaned_records, report).
     """
     settings = _resolve_rules(rules, columns, strategy)
+    input_rows = len(records)
     cleaned, report = clean_records(records, columns,
                                    drop_duplicates=drop_duplicates)
+
+    report["input_rows"] = input_rows
 
     # Row filtering: drop rows with a missing key column. Runs after dedupe
     # so duplicates are counted on the full data, not the survivors.
@@ -316,6 +319,7 @@ def clean_all(records, columns, drop_duplicates=True, coerce=True,
         cleaned, dropped_rows = drop_rows_with_missing(cleaned, columns,
                                                       drop_columns)
         report["rows_dropped_missing"] = dropped_rows
+        report["output_rows"] = len(cleaned)
     else:
         report["rows_dropped_missing"] = 0
 

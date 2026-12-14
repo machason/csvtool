@@ -8,12 +8,12 @@ lives in a virtualenv.
 
 ## Layout
 
-  src/loader.py      read/write CSV (strings, blanks preserved as empty)
-  src/cleaner.py     nullify blanks, drop duplicates, report counts
+  src/loader.py      read/write CSV (auto-detects delimiter, fixes headers)
+  src/cleaner.py     nullify blanks, drop duplicates, optional row drops
   src/inspector.py   profile a dataset
   src/analyzer.py    load -> clean -> profile + JSON/CSV output helpers
   src/main.py        CLI
-  tests/test_analyzer.py   21 tests
+  tests/test_analyzer.py   58 tests
   data/cleaned/sample.csv  sample input (has two blanks)
 
 ## Run
@@ -24,6 +24,13 @@ lives in a virtualenv.
   .venv/bin/python src/main.py --export reports/cleaned.csv
   .venv/bin/python src/main.py --json out.json --export out.csv --no-clean
   .venv/bin/python src/main.py --strategy mean          # or "mode"
+
+Input handling: the delimiter is auto-detected (comma, semicolon, tab,
+pipe) so semicolon- or tab-separated exports work without flags. Duplicate
+headers are renamed (`id_2`) and rows wider or narrower than the header are
+padded/truncated, with the counts reported as WARNING and in `ragged_rows`.
+Rows are all read into memory, so a file is fine up to roughly 100k rows
+(200k x 7 columns: about 5s end to end).
 
 Cleaning order: nullify blanks -> drop exact duplicates -> coerce numeric
 columns to numbers (a column is coerced only if all non-blank values are
@@ -49,7 +56,8 @@ the fallback for any column not listed; a bare string like `"Age": "mean"`
 is shorthand for `{"strategy": "mean"}`. Unknown columns in the file are
 ignored.
 
-`drop_if_missing` drops any row where that column is blank. It runs after
+`drop_if_missing` drops any row where that column is blank (whitespace
+counts as blank). It runs after
 duplicate removal, so duplicates are counted on the full data. Use
 `{"default": {"impute": false}}` together with it when you want rows dropped
 rather than filled.
@@ -57,8 +65,10 @@ rather than filled.
 Example: `--rules /tmp/rules.json --export out.csv` keeps Price unfilled
 while still imputing Age with the mean, and coerces nothing else.
 
-With `drop_if_missing` the report gains `rows_dropped_missing` and the
-export is shorter. For example, dropping rows where `id` or `Age` is blank
+With `drop_if_missing` the report gains `rows_dropped_missing`, and
+`output_rows` now means the final row count, so `input_rows =
+output_rows + rows_dropped_missing + dropped_duplicates` holds. The export is
+shorter. For example, dropping rows where `id` or `Age` is blank
 removes the id-less row and Sarah's blank Age, leaving 8 of 9 rows:
 
     CLEANING:
