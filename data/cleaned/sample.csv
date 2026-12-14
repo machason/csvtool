@@ -1,0 +1,11 @@
+id,Name,Age,Region,Price
+2,Mary,32,Arusha,250000
+3,Peter,28,Mwanza,180000
+4,Sarah,,Dodoma,120000
+5,James,35,Dar es Salaam,300000
+6,Grace,29,Arusha,
+7,David,41,Mwanza,450000
+8,John,25,Dar es Salaam,150000
+9,Anna,22,Dodoma,90000
+10,Musa,38,Dar es Salaam,320000
+

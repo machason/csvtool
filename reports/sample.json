@@ -1,0 +1,32 @@
+{
+  "rows": 9,
+  "columns": 5,
+  "missing_values": {
+    "id": 0,
+    "Name": 0,
+    "Age": 1,
+    "Region": 0,
+    "Price": 1
+  },
+  "duplicates": 0,
+  "unique_values": {
+    "id": 9,
+    "Name": 9,
+    "Age": 8,
+    "Region": 4,
+    "Price": 8
+  },
+  "column_types": {
+    "id": "Integer",
+    "Name": "Text",
+    "Age": "Integer",
+    "Region": "Text",
+    "Price": "Integer"
+  },
+  "cleaning": {
+    "input_rows": 9,
+    "output_rows": 9,
+    "dropped_duplicates": 0,
+    "nullified_blanks": 2
+  }
+}
