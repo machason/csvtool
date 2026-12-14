@@ -25,6 +25,20 @@ lives in a virtualenv.
   .venv/bin/python src/main.py --json out.json --export out.csv --no-clean
   .venv/bin/python src/main.py --strategy mean          # or "mode"
 
+### Identifier columns
+
+Columns named like identifiers (`id`, `order_id`, `zip_code`, `phone`,
+`postcode`, `account_no`, `dob`, …) are kept as text, so leading zeros and
+formatting survive the round trip: `007` stays `007`, `A-01` stays `A-01`.
+Real measures (`amount`, `age`, `score`, …) still convert to numbers.
+
+To coerce an identifier anyway (you know the zeros don't matter):
+
+    .venv/bin/python src/main.py data.csv --force-coerce id
+
+Pass a comma-separated list for several. The skipped identifiers appear in
+`coercion_skipped` in the report.
+
 Input handling: the delimiter is auto-detected (comma, semicolon, tab,
 pipe) so semicolon- or tab-separated exports work without flags. Duplicate
 headers are renamed (`id_2`) and rows wider or narrower than the header are

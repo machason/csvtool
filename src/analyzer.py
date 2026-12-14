@@ -18,7 +18,7 @@ def load_rules(path):
 
 
 def analyse(file_path, drop_duplicates=True, coerce=True, impute=True,
-            strategy="median", rules=None, clean=True):
+            strategy="median", rules=None, clean=True, force_coerce=None):
     """Load a CSV and return (profile, cleaned_records, columns).
 
     With clean=False the raw loaded data is profiled untouched.
@@ -43,6 +43,7 @@ def analyse(file_path, drop_duplicates=True, coerce=True, impute=True,
         impute=impute,
         strategy=strategy,
         rules=rules,
+        force_coerce=force_coerce,
     )
     profile = inspect_dataset({"columns": columns, "records": cleaned},
                             clean_report=clean_report)

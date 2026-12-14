@@ -152,7 +152,42 @@ def drop_rows_with_missing(records, columns, drop_columns):
     return kept, dropped
 
 
-def coerce_numeric(records, columns, rules=None, strategy=None):
+# Column names that look like identifiers rather than measurements.
+# These are kept as text so leading zeros ("007"), dashes ("A-01") and
+# similar formatting survive the round trip.
+IDENTITY_PATTERNS = (
+    "id", "ids", "uuid", "guid", "key", "code", "postcode", "zip",
+    "zipcode", "phone", "mobile", "account", "iban", "swift", "isin",
+    "reg", "reg_no", "reference", "ref", "sku", "isbn", "vat",
+    "ssn", "pin", "employee_no", "student_no", "dob", "date",
+)
+
+
+def is_identifier_column(column):
+    """True if the column name looks like an identifier rather than a measure."""
+    name = (column or "").strip().lower()
+    if not name:
+        return False
+    # exact matches first: "date" is never a measure to coerce
+    if name in IDENTITY_PATTERNS:
+        return True
+    # then suffix/prefix style: "order_id", "user_code", "zip_code"
+    if any(name == f"{base}_{suffix}" or name == f"{prefix}_{base}"
+           for base in ("id", "code", "no", "number")
+           for suffix in ("", "no") for prefix in ("",)):
+        pass
+    tokens = name.replace("-", "_").replace(" ", "_").split("_")
+    if any(token in IDENTITY_PATTERNS for token in tokens):
+        return True
+    # "zipcode" without underscore, "phonenumber"
+    if any(name.startswith(base) or name.endswith(base)
+           for base in ("zipcode", "postcode", "phonenumber", "accountno")):
+        return True
+    return False
+
+
+def coerce_numeric(records, columns, rules=None, strategy=None,
+                   force_coerce=None):
     """Convert numeric string columns to int/float, in place on copies.
 
     A column is coerced only if every non-blank value parses as a number, so
@@ -166,10 +201,18 @@ def coerce_numeric(records, columns, rules=None, strategy=None):
     out = [dict(row) for row in records]
     report = {}
     skipped = []
+    text_kept = []
 
     for column in columns:
         if not settings[column]["coerce"]:
             skipped.append(column)
+            continue
+        # Identifier-like columns keep their original text: coercing "007" to
+        # 7 destroys leading zeros (postcodes, account numbers, ids). Only an
+        # explicit opt-in can override this.
+        if (is_identifier_column(column)
+                and not (force_coerce and column in force_coerce)):
+            text_kept.append(column)
             continue
 
         values = [row.get(column) for row in out]
@@ -192,6 +235,11 @@ def coerce_numeric(records, columns, rules=None, strategy=None):
         report[column] = {"converted": converted}
 
     report["_skipped"] = skipped
+    if text_kept:
+        report["_text_kept"] = text_kept
+        # identifiers are skipped by policy, not by data, so surface them
+        # in the same place as genuinely non-numeric columns
+        skipped.extend(text_kept)
     return out, report
 
 
@@ -297,7 +345,8 @@ def clean_dataset(data, numeric_fill_columns=None, strategy="median"):
 
 
 def clean_all(records, columns, drop_duplicates=True, coerce=True,
-              impute=True, strategy="median", rules=None):
+              impute=True, strategy="median", rules=None,
+              force_coerce=None):
     """Full clean: nullify -> dedupe -> coerce -> impute.
 
     Per-column control via rules: {column: {"coerce": bool, "impute": bool,
@@ -325,7 +374,8 @@ def clean_all(records, columns, drop_duplicates=True, coerce=True,
 
     if coerce:
         cleaned, coerced = coerce_numeric(cleaned, columns,
-                                         rules=rules, strategy=strategy)
+                                         rules=rules, strategy=strategy,
+                                         force_coerce=force_coerce)
         report["coerced"] = {k: v for k, v in coerced.items()
                             if not k.startswith("_")}
         report["coercion_skipped"] = coerced.get("_skipped", [])

@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from analyzer import analyse, export_cleaned, render  # noqa: E402
-from cleaner import clean_all, clean_records  # noqa: E402
+from cleaner import clean_all, is_identifier_column, clean_records  # noqa: E402
 from inspector import inspect_dataset  # noqa: E402
 from loader import load_csv, write_csv  # noqa: E402
 from inspector import inspect_dataset  # noqa: E402
@@ -385,8 +385,8 @@ def test_drop_if_missing_drops_rows():
     cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
     assert len(cleaned) == 2
     assert report["rows_dropped_missing"] == 1
-    assert cleaned[0]["id"] == 1
-    assert cleaned[1]["id"] == 3
+    assert cleaned[0]["id"] == "1"
+    assert cleaned[1]["id"] == "3"
 
 
 def test_drop_if_missing_on_multiple_columns():
@@ -400,7 +400,8 @@ def test_drop_if_missing_on_multiple_columns():
              "b": {"drop_if_missing": True}}
     cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
     assert len(cleaned) == 1
-    assert cleaned[0]["id"] == 1
+    # 'id' is an identifier column, so it stays text
+    assert cleaned[0]["id"] == "1"
     assert report["rows_dropped_missing"] == 3
 
 
@@ -421,7 +422,7 @@ def test_drop_if_missing_with_duplicates():
     cleaned, report = clean_all(data["records"], data["columns"], rules=rules)
     # duplicate removed first, then the remaining id=1 row (blank Age) is dropped
     assert len(cleaned) == 1
-    assert cleaned[0]["id"] == 2
+    assert cleaned[0]["id"] == "2"
     assert report["dropped_duplicates"] == 1
     assert report["rows_dropped_missing"] == 1
 
@@ -568,3 +569,38 @@ def test_bom_stripped_from_first_header(tmp_path):
     prof, _, _ = analyse(str(src), clean=False)
     assert "id" in prof["missing_values"]
     assert "\ufeffid" not in prof["missing_values"]
+
+
+def test_identifier_columns_keep_leading_zeros():
+    data = {"columns": ["id", "zip", "amount"],
+            "records": [{"id": "007", "zip": "00123", "amount": "150.5"},
+                        {"id": "008", "zip": "00124", "amount": "200"}]}
+    cleaned, report = clean_all(data["records"], data["columns"])
+    assert cleaned[0]["id"] == "007"
+    assert cleaned[0]["zip"] == "00123"
+    # but real measures still convert
+    assert cleaned[0]["amount"] == 150.5
+    assert report["coerced"]["amount"]["converted"] == 2
+    assert "id" in report["coercion_skipped"]
+
+
+def test_identifier_guard_can_be_overridden():
+    data = {"columns": ["id", "amount"],
+            "records": [{"id": "007", "amount": "150.5"},
+                        {"id": "008", "amount": "200"}]}
+    cleaned, report = clean_all(data["records"], data["columns"],
+                              force_coerce={"id"})
+    assert cleaned[0]["id"] == 7
+    assert "id" in report["coerced"]
+
+
+def test_identifier_names_are_detected():
+    for name in ("id", "order_id", "user_code", "zip_code", "phone",
+                 "postcode", "account_no", "dob", "student_no"):
+        assert is_identifier_column(name), name
+
+
+def test_measure_names_are_not_identifiers():
+    for name in ("amount", "price", "age", "experience_years",
+                 "score", "farm_size_acres", "total"):
+        assert not is_identifier_column(name), name

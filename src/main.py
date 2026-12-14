@@ -38,12 +38,17 @@ def main(argv=None):
                         help="JSON file of per-column rules, e.g. "
                              "{\"Age\": {\"strategy\": \"mean\"}, "
                              "\"default\": {\"impute\": false}}")
+    parser.add_argument("--force-coerce", metavar="COL[,COL...]",
+                        help="coerce these columns even if their name looks "
+                             "like an identifier (e.g. --force-coerce id,code)")
     args = parser.parse_args(argv)
 
     clean = not args.no_clean
     kwargs = {} if args.no_clean else {"strategy": args.strategy}
     if args.rules:
         kwargs["rules"] = args.rules
+    if args.force_coerce:
+        kwargs["force_coerce"] = {c.strip() for c in args.force_coerce.split(",") if c.strip()}
 
     try:
         profile = None
