@@ -1,8 +1,11 @@
-"""Profile a loaded dataset: size, completeness, duplicates, distinct counts, types.
+"""Profile a loaded dataset: size, completeness, duplicates, distinct counts,
+types, and summary statistics for numeric columns.
 
 Types are inferred from non-blank values only, so a column with one blank is
 still judged on the values that exist.
 """
+
+from statistics import mean, median
 
 
 def _is_integer(values):
@@ -16,6 +19,37 @@ def _is_decimal(values):
         except ValueError:
             return False
     return True
+
+
+def _numeric_values(values):
+    """Parse non-blank strings as floats; returns None if not all numeric."""
+    parsed = []
+    for v in values:
+        try:
+            parsed.append(float(v))
+        except ValueError:
+            return None
+    return parsed
+
+
+def summarize_numeric(values):
+    """Mean/median/min/max for a list of non-blank numeric strings.
+
+    Returns {"count", "mean", "median", "min", "max"} with None fields when
+    there is not enough data, or None if the values are not numeric.
+    """
+    parsed = _numeric_values(values)
+    if parsed is None:
+        return None
+    if not parsed:
+        return {"count": 0, "mean": None, "median": None, "min": None, "max": None}
+    return {
+        "count": len(parsed),
+        "mean": mean(parsed),
+        "median": median(parsed),
+        "min": min(parsed),
+        "max": max(parsed),
+    }
 
 
 def inspect_dataset(data, clean_report=None):
@@ -40,6 +74,7 @@ def inspect_dataset(data, clean_report=None):
     missing_values = {}
     unique_values = {}
     column_types = {}
+    summary_stats = {}
 
     for column in columns:
         values = [row[column] for row in normalised if row[column] is not None]
@@ -55,6 +90,12 @@ def inspect_dataset(data, clean_report=None):
             column_types[column] = "Decimal"
         else:
             column_types[column] = "Text"
+
+        stats = summarize_numeric(values)
+        # Only report stats for columns that are fully numeric; Text columns
+        # return None. Integer/Decimal columns get real numbers.
+        if stats is not None and values:
+            summary_stats[column] = stats
 
     seen = set()
     duplicates = 0
@@ -72,6 +113,7 @@ def inspect_dataset(data, clean_report=None):
         "duplicates": duplicates,
         "unique_values": unique_values,
         "column_types": column_types,
+        "summary_stats": summary_stats,
     }
     if clean_report is not None:
         report["cleaning"] = clean_report

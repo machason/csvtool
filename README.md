@@ -13,7 +13,7 @@ lives in a virtualenv.
   src/inspector.py   profile a dataset
   src/analyzer.py    load -> clean -> profile + JSON/CSV output helpers
   src/main.py        CLI
-  tests/test_analyzer.py   13 tests
+  tests/test_analyzer.py   21 tests
   data/cleaned/sample.csv  sample input (has two blanks)
 
 ## Run
@@ -21,9 +21,15 @@ lives in a virtualenv.
   .venv/bin/python src/main.py
   .venv/bin/python src/main.py path/to/file.csv
   .venv/bin/python src/main.py --json reports/out.json
+  .venv/bin/python src/main.py --export reports/cleaned.csv
+  .venv/bin/python src/main.py --json out.json --export out.csv --no-clean
 
-With `--json` the profile is written to the given path and a cleaned copy to
-`reports/out.cleaned.csv`.
+`--json` writes the profile. `--export` writes the cleaned dataset as CSV and
+is independent of `--json` (use both, or either). `--no-clean` profiles the
+raw data without nullifying blanks or dropping duplicates.
+
+The report includes per-column summary statistics (count/mean/median/min/max)
+for fully numeric columns; blanks are excluded from those calculations.
 
 ## Test
 
@@ -31,8 +37,10 @@ With `--json` the profile is written to the given path and a cleaned copy to
 
 ## Verified (2026-12-14)
 
-  13 passed
-  default run exits 0, prints the report
+  21 passed
+  default run exits 0, prints the report including summary statistics
+  --export writes the cleaned CSV independently of --json
+  duplicates dropped on export (3-row dup file -> 2 rows)
   missing file -> error on stderr, exit 1
   non-CSV extension -> error on stderr, exit 1
   --json writes valid JSON plus the cleaned CSV

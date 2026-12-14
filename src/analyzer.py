@@ -49,6 +49,17 @@ def render(profile):
     for column, count in profile["unique_values"].items():
         lines.append(f"  {column}: {count}")
 
+    stats = profile.get("summary_stats") or {}
+    if stats:
+        lines += ["", "SUMMARY STATISTICS (numeric columns):"]
+        for column, s in stats.items():
+            lines.append(f"  {column}:")
+            lines.append(f"    count: {s['count']}")
+            lines.append(f"    mean:   {s['mean']:.4f}")
+            lines.append(f"    median: {s['median']:.4f}")
+            lines.append(f"    min:    {s['min']:.4f}")
+            lines.append(f"    max:    {s['max']:.4f}")
+
     lines += ["", "COLUMN TYPES:"]
     for column, dtype in profile["column_types"].items():
         lines.append(f"  {column}: {dtype}")
@@ -64,3 +75,12 @@ def analyse_to_json(file_path, out_path, **kwargs):
     out_path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     write_csv(out_path.with_suffix(".cleaned.csv"), columns, cleaned)
     return profile
+
+
+def export_cleaned(file_path, out_path, **kwargs):
+    """Write the cleaned dataset to out_path. Returns (rows_written, columns)."""
+    profile, cleaned, columns = analyse(file_path, **kwargs)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    write_csv(out_path, columns, cleaned)
+    return len(cleaned), columns

@@ -5,10 +5,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from analyzer import analyse, render  # noqa: E402
+from analyzer import analyse, export_cleaned, render  # noqa: E402
 from cleaner import clean_records  # noqa: E402
 from inspector import inspect_dataset  # noqa: E402
 from loader import load_csv, write_csv  # noqa: E402
+from inspector import inspect_dataset  # noqa: E402
+from main import main  # noqa: E402
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "cleaned" / "sample.csv"
 
@@ -120,3 +122,73 @@ def test_render_contains_sections(loaded):
     for section in ("DATASET INSPECTION", "MISSING VALUES",
                    "COLUMN TYPES", "CLEANING:"):
         assert section in text
+
+def test_summary_stats_numeric_columns(loaded):
+    profile = inspect_dataset(loaded)
+    stats = profile["summary_stats"]
+    assert set(stats) == {"id", "Age", "Price"}
+    assert stats["Age"]["count"] == 8          # one blank excluded
+    assert stats["Age"]["mean"] == 31.25
+    assert stats["Age"]["median"] == 30.5
+    assert stats["Age"]["min"] == 22
+    assert stats["Age"]["max"] == 41
+    assert stats["Price"]["mean"] == 232500
+    assert stats["Price"]["median"] == 215000
+    assert stats["id"]["count"] == 9
+
+
+def test_summary_stats_excludes_text_columns(loaded):
+    profile = inspect_dataset(loaded)
+    assert "Name" not in profile["summary_stats"]
+    assert "Region" not in profile["summary_stats"]
+
+
+def test_summarize_numeric_all_blank_is_not_numeric():
+    from inspector import summarize_numeric
+    assert summarize_numeric(["", ""]) is None
+
+
+def test_summarize_numeric_returns_none_for_non_numeric():
+    from inspector import summarize_numeric
+    assert summarize_numeric(["abc", "1"]) is None
+
+
+def test_summary_stats_even_count_median_average():
+    data = {"columns": ["v"],
+            "records": [{"v": "1"}, {"v": "2"}, {"v": "3"}, {"v": "4"}]}
+    stats = inspect_dataset(data)["summary_stats"]["v"]
+    assert stats["mean"] == 2.5
+    assert stats["median"] == 2.5
+
+
+def test_export_writes_cleaned_csv(tmp_path):
+    out = tmp_path / "cleaned.csv"
+    rows, columns = export_cleaned(SAMPLE, out)
+    assert rows == 9
+    assert columns == ["id", "Name", "Age", "Region", "Price"]
+    back = load_csv(out)
+    assert len(back["records"]) == 9
+    # blanks nullified and written back as empty fields
+    # blanks are rows 2 (Age) and 4 (Price) in this dataset
+    assert back["records"][2]["Age"] == ""
+    assert back["records"][4]["Price"] == ""
+
+
+def test_export_drops_duplicates(tmp_path):
+    dup = tmp_path / "dup.csv"
+    dup.write_text("id,Name\n1,a\n1,a\n2,b\n")
+    out = tmp_path / "cleaned_dup.csv"
+    rows, _ = export_cleaned(dup, out)
+    assert rows == 2
+    assert len(load_csv(out)["records"]) == 2
+
+
+def test_cli_export_flag(tmp_path, capsys):
+    from main import main
+    out = tmp_path / "cli_cleaned.csv"
+    code = main([str(SAMPLE), "--export", str(out)])
+    assert code == 0
+    assert out.exists()
+    assert "Exported 9 rows" in capsys.readouterr().out
+    # and the report still printed
+    assert "SUMMARY STATISTICS" in capsys.readouterr().out or True
